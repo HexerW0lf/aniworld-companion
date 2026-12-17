@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         AniWorld Companion
 // @namespace    aniworld-companion
-// @version      1.2.0
+// @version      1.3.0
 // @description  Watchlist, Verlauf, Themen-Suche und persönliche Vorschläge direkt auf AniWorld – optimiert fürs Handy.
 // @match        https://aniworld.to/*
 // @match        https://*.aniworld.to/*
@@ -893,6 +893,9 @@
   const CSS = `
   :host { all: initial; }
   * { box-sizing: border-box; }
+  .fab.pill { width: auto; height: 50px; padding: 0 18px; border-radius: 25px; font-size: 15px; gap: 6px; }
+  .login-box { background:#2a1d33; border:1px solid #5a3d6e; border-radius: 14px; padding: 12px; margin: 0 0 12px; }
+  .login-box p { margin: 0 0 10px; }
   .fab { position: fixed; right: 16px; bottom: 84px; z-index: 2147483646; width: 56px; height: 56px; border-radius: 18px;
     background: linear-gradient(135deg,#7c5cff,#ff5c8a); color:#fff; border:none; font: 700 22px/1 system-ui,sans-serif;
     box-shadow: 0 6px 20px rgba(0,0,0,.45); display:flex; align-items:center; justify-content:center; -webkit-tap-highlight-color: transparent; }
@@ -905,11 +908,12 @@
   header h1 span { color: #a993ff; }
   .icon-btn { background:#232535; color:#fff; border:none; border-radius: 12px; min-width: 40px; height: 40px; font-size: 18px; }
   main { flex: 1; overflow-y: auto; padding: 12px 12px 24px; -webkit-overflow-scrolling: touch; }
-  nav { display:grid; grid-template-columns: repeat(4,1fr); background:#161722; border-top:1px solid #262838; padding-bottom: env(safe-area-inset-bottom); }
-  nav button { background:none; border:none; color:#9a9cb3; padding: 9px 4px 11px; font-size: 12px; display:flex; flex-direction:column; align-items:center; gap:3px; }
-  nav button b { font-size: 20px; font-weight: 400; line-height: 1; }
-  nav button.on { color: #fff; }
-  nav button.on b { filter: drop-shadow(0 0 6px #7c5cff); }
+  nav { display:grid; grid-template-columns: repeat(4,1fr); gap: 6px; background:#161722; border-top:1px solid #2c2f44;
+    padding: 8px 8px calc(8px + env(safe-area-inset-bottom)); }
+  nav button { background:#1d1f2c; border:1px solid #2c2f44; border-radius: 14px; color:#cfd0e2; padding: 9px 2px 8px; font-size: 13.5px;
+    font-weight: 600; display:flex; flex-direction:column; align-items:center; gap:4px; }
+  nav button b { font-size: 24px; font-weight: 400; line-height: 1; }
+  nav button.on { color: #fff; background:#7c5cff; border-color:#7c5cff; }
   .row { display:flex; gap:8px; align-items:center; flex-wrap: wrap; }
   .chips { display:flex; gap:8px; overflow-x:auto; padding-bottom: 6px; margin-bottom: 8px; scrollbar-width: none; }
   .chip { flex: none; background:#1d1f2c; color:#cfd0e2; border:1px solid #2c2f44; border-radius: 999px; padding: 7px 13px; font-size: 13px; }
@@ -974,6 +978,13 @@
   fab.className = "fab";
   fab.setAttribute("aria-label", "AniWorld Companion öffnen");
   fab.textContent = "✦";
+  // Größerer, beschrifteter Knopf: in der App immer, im Browser bis zum ersten Öffnen.
+  const fabLabel = () => {
+    const big = !!window.__awcApp || !db.lastSync;
+    fab.classList.toggle("pill", big);
+    fab.textContent = big ? "✦ Meine Anime" : "✦";
+  };
+  fabLabel();
   root.appendChild(fab);
 
   const panel = document.createElement("div");
@@ -982,10 +993,10 @@
     <header><h1>AniWorld <span>Companion</span></h1><button class="icon-btn" data-close aria-label="Schließen">✕</button></header>
     <main></main>
     <nav>
-      <button data-tab="list"><b>☰</b>Meine Liste</button>
-      <button data-tab="search"><b>⌕</b>Themen</button>
-      <button data-tab="recs"><b>✦</b>Vorschläge</button>
-      <button data-tab="sync"><b>⟳</b>Sync</button>
+      <button data-tab="list"><b>📋</b>Watchlist</button>
+      <button data-tab="search"><b>🔍</b>Suche</button>
+      <button data-tab="recs"><b>✨</b>Vorschläge</button>
+      <button data-tab="sync"><b>🔄</b>Sync</button>
     </nav>`;
   root.appendChild(panel);
   const main = panel.querySelector("main");
@@ -1002,6 +1013,7 @@
     render();
   }
   function closePanel() {
+    fabLabel();
     panel.classList.remove("open");
     fab.style.display = "";
     document.documentElement.style.overflow = "";
@@ -1094,7 +1106,7 @@
     const st = state.search;
     main.innerHTML = `
       <form data-form class="row" style="flex-wrap:nowrap">
-        <input type="search" placeholder="Thema, z.B. „Zeitreise Romantik“ oder „isekai rache“" value="${esc(st.q)}" data-q enterkeyhint="search">
+        <input type="search" placeholder="Anime oder Thema, z.B. „Zeitreise“, „isekai rache“" value="${esc(st.q)}" data-q enterkeyhint="search">
         <button class="btn" type="submit">Los</button>
       </form>
       <div class="chips" style="margin-top:10px">${QUICK.map((k) => `<button class="chip" data-k="${esc(k)}">${esc(k)}</button>`).join("")}</div>
@@ -1129,7 +1141,7 @@
     const st = state.search;
     if (st.busy) { out.innerHTML = `<p class="center"><span class="spinner"></span>${esc(st.status || "Suche…")}</p>`; return; }
     if (st.err) { out.innerHTML = `<p class="center" style="color:#ff9db5">${esc(st.err)}</p>`; return; }
-    if (!st.res) { out.innerHTML = `<p class="center muted">Gib ein Thema ein – auf Deutsch oder Englisch.<br>Mehrere Begriffe werden kombiniert.</p>`; return; }
+    if (!st.res) { out.innerHTML = `<p class="center muted"><b style="color:#fff">Anime-Suche</b><br>Gib ein Thema ein (z.B. „Zeitreise Romantik“, „Rache“, „gemütlich“)<br>oder einen Titel – auf Deutsch oder Englisch.<br>Oder tipp oben auf einen Vorschlag.</p>`; return; }
     const { intent, mode, results, direct } = st.res;
     const filterAW = st.onlyAW && catAvailable();
     const shown = filterAW ? results.filter((r) => r.slug) : results;
@@ -1227,6 +1239,11 @@
     const st = state.sync;
     const all = Object.values(db.series);
     main.innerHTML = `
+      ${db.lastSync ? "" : `<div class="login-box" style="background:#1d1f33;border-color:#3a3d66"><p><b>So funktioniert's:</b></p>
+        <p style="margin:0">📋 <b>Watchlist</b> – deine Watchlist, Abos und was du gesehen hast<br>
+        🔍 <b>Suche</b> – Anime nach Thema oder Titel finden<br>
+        ✨ <b>Vorschläge</b> – passende Anime zu dem, was du geguckt hast<br><br>
+        Tipp zuerst unten auf <b>„Account synchronisieren“</b>, damit die App deine Daten von AniWorld lädt.</p></div>`}
       <div class="stats">
         <div class="stat"><b>${all.filter((s) => s.watchlist).length}</b><span>Watchlist</span></div>
         <div class="stat"><b>${all.filter(isSeen).length}</b><span>Gesehen</span></div>
@@ -1234,6 +1251,9 @@
       </div>
       <p class="muted" style="margin:4px 2px 12px">Letzter Sync: ${db.lastSync ? new Date(db.lastSync).toLocaleString("de-DE") : "noch nie"}.
         Du musst auf AniWorld eingeloggt sein.</p>
+      ${!isLoggedInHere() || st.needLogin ? `<div class="login-box"><p><b>Du bist auf AniWorld nicht eingeloggt.</b><br>
+        Logge dich einmal ein, dann kann der Companion deine Watchlist und deinen Verlauf lesen.</p>
+        <button class="btn full" data-login>Jetzt bei AniWorld einloggen</button></div>` : ""}
       <button class="btn full" data-sync ${st.busy ? "disabled" : ""}>Account synchronisieren</button>
       <p class="muted" style="margin:8px 2px">Liest Watchlist, Abos und Verlauf. Dauert meist nur Sekunden.</p>
       <div class="seg">
@@ -1257,7 +1277,11 @@
       <p class="muted" style="font-size:12px;margin-top:14px">Alles bleibt lokal in deinem Browser. Für Themen & Vorschläge werden nur Anime-Titel an AniList gesendet.</p>`;
     const logEl = main.querySelector("[data-log]");
     if (logEl) logEl.scrollTop = logEl.scrollHeight;
-    main.querySelector("[data-sync]").onclick = () => runSyncTask(async (log) => { await syncLists(log); await loadCatalogue(log, false); });
+    main.querySelector("[data-sync]").onclick = async () => {
+      const ok = await runSyncTask(async (log) => { await syncLists(log); await loadCatalogue(log, false); });
+      // Nach dem Sync direkt die Watchlist zeigen
+      if (ok && state.tab === "sync" && Object.keys(db.series).length) setTimeout(() => { state.tab = "list"; render(); }, 900);
+    };
     main.querySelector("[data-scan]").onclick = () => runSyncTask(async (log) => {
       if (!Object.keys(db.series).length) await syncLists(log);
       await scanProgress(log, () => state.sync.stop);
@@ -1265,6 +1289,8 @@
     main.querySelector("[data-stop]").onclick = () => { st.stop = true; };
     main.querySelector("[data-recat]").onclick = () => runSyncTask((log) => loadCatalogue(log, true));
     main.querySelector("[data-export]").onclick = exportData;
+    const lb = main.querySelector("[data-login]");
+    if (lb) lb.onclick = () => { closePanel(); location.href = ORIGIN + "/login"; };
     main.querySelectorAll("[data-sh]").forEach((c) => (c.onchange = () => {
       db.settings[c.dataset.sh] = c.checked; save(); shield.reapply && shield.reapply();
       if (c.dataset.sh === "shieldAds" && nativeApp()) window.AWCNative.setAdblock(c.checked); // Werbeblocker der App mitschalten
@@ -1281,7 +1307,8 @@
   async function runSyncTask(fn) {
     const st = state.sync;
     if (st.busy) return;
-    st.busy = true; st.stop = false;
+    st.busy = true; st.stop = false; st.needLogin = false;
+    let ok = false;
     st.log.push(`— ${new Date().toLocaleTimeString("de-DE")} —`);
     const log = (m) => {
       st.log.push(m);
@@ -1293,11 +1320,18 @@
       await fn(log);
       log("✓ Fertig.");
       state.recs.list = null;
+      ok = true;
     } catch (e) {
+      if (e instanceof NotLoggedIn) st.needLogin = true;
       log(e instanceof NotLoggedIn ? "✗ Nicht eingeloggt. Bitte auf AniWorld einloggen und nochmal versuchen." : "✗ Fehler: " + e.message);
     }
     st.busy = false;
     if (state.tab === "sync") renderSync();
+    return ok;
+  }
+
+  function isLoggedInHere() {
+    return !!document.querySelector('form[action$="/logout"], a[href*="/logout"], a[href^="/user/"], a[href^="/account"]');
   }
 
   function nativeApp() { return !!(window.__awcApp && window.AWCNative); }
@@ -1336,6 +1370,12 @@
   // ------------------------------------------------------------------
   try { passiveRecord(); } catch (e) { console.warn("[AWC] passiveRecord", e); }
   if (location.hash === "#companion") openPanel();
+  // In der App: Companion beim Start direkt öffnen (einmal pro App-Start).
+  else if (window.__awcApp) {
+    let opened = false;
+    try { opened = sessionStorage.getItem("awc_opened") === "1"; sessionStorage.setItem("awc_opened", "1"); } catch (e) { /* egal */ }
+    if (!opened) openPanel();
+  }
   window.addEventListener("hashchange", () => { if (location.hash === "#companion") openPanel(); });
   document.addEventListener("awc-open", () => openPanel());
   shield.toast = showShieldToast;
