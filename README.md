@@ -29,6 +29,7 @@ Hier startet das Tool nicht von selbst. Du tippst auf AniWorld einmal auf ein Le
 1. Kopiere den kompletten Code aus [`lesezeichen.txt`](lesezeichen.txt). Er beginnt mit `javascript:`. Auf GitHub geht das mit dem Kopier-Knopf oben rechts in der Datei-Ansicht.
 2. **Samsung Internet:** Öffne irgendeine Seite → **☆** (Lesezeichen hinzufügen). Dann unter Lesezeichen
    auf **Bearbeiten** tippen, den Namen auf `Companion` ändern und die **URL komplett durch den kopierten Code ersetzen**.
+   Der Code enthält absichtlich keine Leerzeichen, weil Samsung Internet sonst „URLs dürfen keine Leerzeichen enthalten“ meldet.
 3. Auf aniworld.to: **Lesezeichen** → **Companion** antippen.
    In **Chrome** gibst du stattdessen `Companion` in die Adressleiste ein und tippst den Lesezeichen-Vorschlag an.
 
