@@ -485,6 +485,15 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void setAdblock(boolean on) { blocker.setEnabled(on); }
         @JavascriptInterface public int blockedCount() { return blocker.count(); }
 
+        /** Bildschirm wach halten, solange ein langer Scan läuft. */
+        @JavascriptInterface
+        public void keepAwake(boolean on) {
+            ui.post(() -> {
+                if (on) getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                else getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            });
+        }
+
         @JavascriptInterface
         public void shareText(String title, String text) {
             ui.post(() -> {

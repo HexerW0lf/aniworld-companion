@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         AniWorld Companion
 // @namespace    aniworld-companion
-// @version      1.3.0
+// @version      1.4.0
 // @description  Watchlist, Verlauf, Themen-Suche und persönliche Vorschläge direkt auf AniWorld – optimiert fürs Handy.
 // @match        https://aniworld.to/*
 // @match        https://*.aniworld.to/*
@@ -53,6 +53,7 @@
     loadStore()
   );
   db.settings = Object.assign({ onlyAvailable: true, hideWatchlist: true, maxSeeds: 60, shieldAds: true, shieldRedirects: true }, db.settings);
+  if (db.settings.maxSeeds < 80) db.settings.maxSeeds = 80;
   let saveTimer = null;
   function save() {
     clearTimeout(saveTimer);
@@ -409,27 +410,54 @@
   }
 
   // Verlauf: Tabelle mit Links auf einzelne Folgen (/anime/<slug>/staffel-1/episode-6).
+  // Verlauf: alle Links auf einzelne Folgen (/anime/<slug>/staffel-1/episode-6), egal ob Tabelle, Liste oder Karten.
   function parseHistory(doc) {
     const out = [];
-    const rows = doc.querySelectorAll("table tbody tr, .history-item, .watched-item, li");
-    const handled = new Set();
-    for (const row of rows) {
-      const a = [...row.querySelectorAll("a[href]")].find((x) => EP_RE.test(pathOf(x)));
-      if (!a || handled.has(a)) continue;
-      handled.add(a);
-      const m = pathOf(a).match(EP_RE);
+    const seenKeys = new Set();
+    const root = doc.querySelector("main, #main, .container, .content") || doc.body;
+    for (const a of root.querySelectorAll("a[href]")) {
+      if (a.closest("header, nav, footer, .navbar, .footer")) continue;
+      const path = pathOf(a);
+      const m = path.match(EP_RE);
+      if (!m || seenKeys.has(path)) continue;
+      seenKeys.add(path);
+      const row = a.closest("tr, li, article, .card, .row, .list-group-item, .history-item, .watched-item") || a.parentElement || a;
       const slug = decodeURIComponent(m[1]);
-      const strong = row.querySelector("strong, .show-title");
+      const strong = row.querySelector("strong, .show-title, h6, h5, h4");
       let title = strong ? strong.textContent.trim() : a.textContent.replace(/\s*-\s*S\d+.*$/i, "").trim();
-      const stamp = row.querySelector("[data-livestamp], time[datetime]");
+      const stamp = row.querySelector("[data-livestamp], time[datetime], [data-timestamp]");
       let ts = 0;
       if (stamp) {
-        const v = stamp.getAttribute("data-livestamp") || stamp.getAttribute("datetime");
+        const v = stamp.getAttribute("data-livestamp") || stamp.getAttribute("datetime") || stamp.getAttribute("data-timestamp");
         ts = /^\d+$/.test(v) ? Number(v) * (v.length <= 10 ? 1000 : 1) : Date.parse(v) || 0;
       }
-      out.push({ key: pathOf(a), slug, title: title || slug, season: m[2] || "0", episode: Number(m[3]), ts });
+      out.push({ key: path, slug, title: title || slug, season: m[2] || "0", episode: Number(m[3]), ts });
     }
     return out;
+  }
+
+  // Wo steht der Verlauf? Bekannte Adressen + Links auf der Account-Seite, die nach Verlauf/Gesehen klingen.
+  async function findHistory(log) {
+    const candidates = ["/account/watched", "/account/history", "/account/verlauf", "/account/seen", "/account/episodes"];
+    try {
+      const acc = await getDoc("/account");
+      if (acc) {
+        for (const a of acc.querySelectorAll("a[href]")) {
+          const path = pathOf(a);
+          const label = (a.textContent + " " + path).toLowerCase();
+          if (!path.startsWith("/account") && !path.startsWith("/user")) continue;
+          if (/watchlist|subscribed|abonn|settings|einstellung|logout|passwort|password/.test(label)) continue;
+          if (/verlauf|gesehen|history|watched|zuletzt|seen|geschaut/.test(label) && !candidates.includes(path)) candidates.unshift(path);
+        }
+      }
+    } catch (e) { if (e instanceof NotLoggedIn) throw e; }
+    for (const path of candidates) {
+      try {
+        const list = await readPagedList(path, parseHistory, (p) => log(`Verlauf (${path}): Seite ${p}…`));
+        if (list && list.length) { db.historyPath = path; return list; }
+      } catch (e) { if (e instanceof NotLoggedIn) throw e; }
+    }
+    return null;
   }
 
   // Folgen-Tabelle einer Staffelseite: Zeilen mit Klasse "seen" sind gesehen.
@@ -478,7 +506,7 @@
     log("Verlauf: lese…");
     let history = null;
     try {
-      history = await readPagedList("/account/watched", parseHistory, (p) => log(`Verlauf: Seite ${p}…`));
+      history = await findHistory(log);
     } catch (e) {
       if (e instanceof NotLoggedIn) throw e;
       log("Verlauf: " + e.message);
@@ -500,7 +528,7 @@
       log(`Verlauf: ${history.length} Folgen aus ${result.history} Anime`);
     } else {
       db.historyAvailable = false;
-      log("Verlauf: keine Einträge gefunden – nutze stattdessen „Fortschritt scannen“.");
+      log("Verlauf: nicht gefunden. → Tipp auf „Alle gesehenen Anime finden“, dann werden deine abgehakten Folgen direkt aus allen Serien gelesen.");
     }
     db.lastSync = Date.now();
     save();
@@ -538,6 +566,78 @@
       }
       await sleep(400);
     }
+  }
+
+  // Komplett-Scan: jede Serie im Katalog öffnen und schauen, ob Folgen als gesehen markiert sind.
+  // Merkt sich den Fortschritt, kann also jederzeit gestoppt und später fortgesetzt werden.
+  async function fullScan(log, shouldStop) {
+    await loadCatalogue(log, false);
+    const items = (db.catalogue && db.catalogue.items) || [];
+    if (!items.length) throw new Error("Der AniWorld-Katalog konnte nicht geladen werden.");
+    const fs = (db.fullScan = db.fullScan || { checked: {}, done: 0 });
+    const todo = items.filter((it) => !fs.checked[it.slug]);
+    log(`Komplett-Scan: ${items.length - todo.length} von ${items.length} Serien schon geprüft, ${todo.length} übrig.`);
+    let next = 0, found = 0, aborted = null;
+    const stop = () => shouldStop() || !!aborted;
+    async function scanOne(it) {
+      const doc = await getDoc(`/anime/${encodeURIComponent(it.slug)}`);
+      if (!doc) return;
+      const first = parseEpisodeRows(doc);
+      const seasons = parseSeasonLinks(doc, it.slug);
+      const known = db.series[it.slug];
+      if (first.seen === 0 && !(known && (known.history || known.seenEps > 0))) return;
+      // Gesehen! Jetzt alle Staffeln zählen.
+      const meta = parseSeriesMeta(doc);
+      const s = upsertSeries(it.slug, { title: it.title, cover: meta.cover, genresAW: meta.genresAW.length ? meta.genresAW : undefined });
+      const result = {};
+      if (!seasons.length) result["1"] = first;
+      for (const n of seasons) {
+        if (stop()) return;
+        await sleep(200);
+        const sd = await getDoc(`/anime/${encodeURIComponent(it.slug)}/staffel-${n}`);
+        if (sd) result[n] = parseEpisodeRows(sd);
+      }
+      s.seasons = Object.assign(s.seasons || {}, result);
+      recomputeProgress(s);
+      s.scanned = Date.now();
+      found++;
+      log(`✓ ${it.title}: ${s.seenEps}/${s.totalEps} Folgen gesehen`);
+    }
+    async function worker() {
+      while (!stop()) {
+        const it = todo[next++];
+        if (!it) return;
+        try {
+          await scanOne(it);
+          if (!stop()) fs.checked[it.slug] = 1;
+        } catch (e) {
+          if (e instanceof NotLoggedIn) { aborted = e; return; }
+        }
+        const doneCount = Object.keys(fs.checked).length;
+        if (doneCount % 25 === 0) { log(`… ${doneCount}/${items.length} Serien geprüft, ${found} neue gesehene gefunden`); save(); renderSyncProgress(); }
+        await sleep(250);
+      }
+    }
+    await Promise.all([worker(), worker()]);
+    save();
+    if (aborted) throw aborted;
+    const doneCount = Object.keys(fs.checked).length;
+    if (doneCount >= items.length) { fs.done = Date.now(); log(`Komplett-Scan fertig: ${Object.values(db.series).filter(isSeen).length} gesehene Anime insgesamt.`); }
+    else log(`Pausiert bei ${doneCount}/${items.length}. Tipp nochmal auf den Knopf, um weiterzumachen.`);
+    save();
+  }
+
+  function renderSyncProgress() {
+    const el = main.querySelector("[data-fsprog]");
+    if (el) el.textContent = fullScanStatus();
+  }
+  function fullScanStatus() {
+    const total = (db.catalogue && db.catalogue.items && db.catalogue.items.length) || 0;
+    const fs = db.fullScan;
+    if (!fs) return "Noch nicht gestartet.";
+    const n = Object.keys(fs.checked || {}).length;
+    if (fs.done && n >= total) return `Fertig am ${new Date(fs.done).toLocaleDateString("de-DE")} – alle ${total} Serien geprüft.`;
+    return `${n}${total ? ` von ${total}` : ""} Serien geprüft.`;
   }
 
   function recomputeProgress(s) {
@@ -1192,6 +1292,7 @@
     const st = state.recs;
     const watchedCount = Object.values(db.series).filter(isWatched).length;
     main.innerHTML = `
+      ${!db.fullScan || !db.fullScan.done ? `<div class="login-box" style="background:#1d1f33;border-color:#3a3d66"><p style="margin:0">💡 Für bessere Vorschläge: Im Tab <b>Sync</b> auf <b>„Alle gesehenen Anime finden“</b> tippen. Dann kennt die App alles, was du geschaut hast – nicht nur deine Watchlist.</p></div>` : ""}
       <p class="muted" style="margin:2px 2px 10px">Basierend auf <b style="color:#fff">${watchedCount}</b> gesehenen/abonnierten Anime.
         Für jeden holt das Tool Genres, Tags und Community-Empfehlungen von AniList und gewichtet sie nach deinem Geschmack.</p>
       <label class="switch"><span>Nur Anime, die es auf AniWorld gibt</span><input type="checkbox" data-only ${db.settings.onlyAvailable ? "checked" : ""}></label>
@@ -1256,12 +1357,17 @@
         <button class="btn full" data-login>Jetzt bei AniWorld einloggen</button></div>` : ""}
       <button class="btn full" data-sync ${st.busy ? "disabled" : ""}>Account synchronisieren</button>
       <p class="muted" style="margin:8px 2px">Liest Watchlist, Abos und Verlauf. Dauert meist nur Sekunden.</p>
+      <h2>Gesehene Folgen</h2>
+      <button class="btn full" data-fullscan ${st.busy ? "disabled" : ""}>${db.fullScan && !db.fullScan.done ? "Komplett-Scan fortsetzen" : db.fullScan ? "Komplett-Scan wiederholen" : "Alle gesehenen Anime finden"}</button>
+      <p class="muted" style="margin:8px 2px 4px">Geht alle Serien auf AniWorld durch und findet jede, bei der du Folgen geschaut hast (die Haken auf AniWorld).
+        Das macht die Vorschläge viel besser. Dauert beim ersten Mal ca. 10–20 Minuten – lass die App dabei offen. Du kannst jederzeit stoppen und später weitermachen.</p>
+      <p class="muted" style="margin:0 2px 10px" data-fsprog>${esc(fullScanStatus())}</p>
       <div class="seg">
-        <button class="btn sec" data-scan ${st.busy ? "disabled" : ""}>Fortschritt scannen</button>
+        <button class="btn sec" data-scan ${st.busy ? "disabled" : ""}>Nur Listen scannen</button>
         <button class="btn sec" data-stop ${st.busy ? "" : "disabled"}>Stopp</button>
       </div>
-      <p class="muted" style="margin:4px 2px 12px">Öffnet jede Serie deiner Listen und zählt die gesehenen Folgen (grüne Haken auf AniWorld).
-        Dauert länger, liefert aber den genauesten Stand. Tipp: Seiten, die du normal öffnest, werden automatisch mitgelesen.</p>
+      <p class="muted" style="margin:4px 2px 12px">„Nur Listen scannen“ zählt die Folgen nur bei Serien aus Watchlist, Abos und Verlauf – schneller.
+        Seiten, die du normal öffnest, werden außerdem automatisch mitgelesen.</p>
       ${st.log.length ? `<div class="log" data-log>${esc(st.log.slice(-200).join("\n"))}</div>` : ""}
       <h2>Schutz</h2>
       <label class="switch"><span>Werbung &amp; Klick-Fallen entfernen</span><input type="checkbox" data-sh="shieldAds" ${db.settings.shieldAds !== false ? "checked" : ""}></label>
@@ -1287,6 +1393,11 @@
       await scanProgress(log, () => state.sync.stop);
     });
     main.querySelector("[data-stop]").onclick = () => { st.stop = true; };
+    main.querySelector("[data-fullscan]").onclick = () => runSyncTask(async (log) => {
+      if (db.fullScan && db.fullScan.done) db.fullScan = { checked: {}, done: 0 }; // wiederholen = von vorne
+      if (!db.lastSync) await syncLists(log);
+      await fullScan(log, () => state.sync.stop);
+    });
     main.querySelector("[data-recat]").onclick = () => runSyncTask((log) => loadCatalogue(log, true));
     main.querySelector("[data-export]").onclick = exportData;
     const lb = main.querySelector("[data-login]");
@@ -1309,6 +1420,8 @@
     if (st.busy) return;
     st.busy = true; st.stop = false; st.needLogin = false;
     let ok = false;
+    const awake = (on) => { try { if (nativeApp() && typeof window.AWCNative.keepAwake === "function") window.AWCNative.keepAwake(on); } catch (e) { /* egal */ } };
+    awake(true);
     st.log.push(`— ${new Date().toLocaleTimeString("de-DE")} —`);
     const log = (m) => {
       st.log.push(m);
@@ -1326,6 +1439,7 @@
       log(e instanceof NotLoggedIn ? "✗ Nicht eingeloggt. Bitte auf AniWorld einloggen und nochmal versuchen." : "✗ Fehler: " + e.message);
     }
     st.busy = false;
+    awake(false);
     if (state.tab === "sync") renderSync();
     return ok;
   }
