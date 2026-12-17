@@ -12,7 +12,25 @@ Ein Passwort wird nie eingegeben oder gespeichert.
 
 ## Installation
 
-### Variante A: Firefox (empfohlen, startet automatisch)
+### ⭐ Android-App (empfohlen)
+
+Die App öffnet AniWorld mit allen Funktionen. Im Vergleich zum Browser kann sie mehr:
+- Sie blockt Werbung **auch im Video-Player**, weil sie jede Anfrage selbst prüft.
+- Sie stoppt Pop-ups und Weiterleitungen, auch Sprünge in den Play Store.
+- Videos laufen im Vollbild und drehen sich automatisch ins Querformat.
+- Sie meldet sich, wenn es ein Update gibt.
+
+**So installierst du sie:**
+1. Auf dem Handy diesen Link öffnen: **https://github.com/HexerW0lf/aniworld-companion/releases/latest/download/AniWorld-Companion.apk**
+2. Die heruntergeladene Datei antippen. Beim ersten Mal fragt Android, ob dein Browser Apps installieren darf: **Einstellungen** → **Diese Quelle zulassen** → zurück → **Installieren**.
+3. Kommt eine Warnung von Google Play Protect („Unbekannte App“), tippe auf **Mehr Details** → **Trotzdem installieren**. Die Warnung kommt, weil die App nicht aus dem Play Store stammt.
+4. App öffnen, auf AniWorld einloggen und unten rechts auf **✦** tippen.
+
+> Die App wird automatisch von GitHub gebaut (Ordner `android/`, Workflow unter `.github/workflows/android.yml`).
+> Der Signaturschlüssel liegt öffentlich im Repo, damit jede neue Version die alte ersetzen kann.
+> Installiere die APK deshalb nur über den Link oben, aus diesem Repo.
+
+### Variante A: Firefox (startet automatisch)
 
 1. **Firefox** aus dem Play Store installieren.
 2. In Firefox: Menü **⋮** → **Erweiterungen** → **Violentmonkey** → **Hinzufügen**.

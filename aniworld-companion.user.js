@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         AniWorld Companion
 // @namespace    aniworld-companion
-// @version      1.1.0
+// @version      1.2.0
 // @description  Watchlist, Verlauf, Themen-Suche und persönliche Vorschläge direkt auf AniWorld – optimiert fürs Handy.
 // @match        https://aniworld.to/*
 // @match        https://*.aniworld.to/*
@@ -1246,8 +1246,8 @@
       <h2>Schutz</h2>
       <label class="switch"><span>Werbung &amp; Klick-Fallen entfernen</span><input type="checkbox" data-sh="shieldAds" ${db.settings.shieldAds !== false ? "checked" : ""}></label>
       <label class="switch"><span>Pop-ups &amp; Weiterleitungen auf fremde Seiten blocken</span><input type="checkbox" data-sh="shieldRedirects" ${db.settings.shieldRedirects !== false ? "checked" : ""}></label>
-      <p class="muted" style="margin:8px 2px 4px">Auf dieser Seite blockiert: ${shield.popups} Pop-ups · ${shield.redirects} Weiterleitungen · ${shield.ads} Werbeelemente.</p>
-      <p class="muted" style="font-size:12px;margin:0 2px">Werbung <i>im Video-Player</i> (VOE usw.) kann kein Script entfernen – dafür im Samsung Internet unter Add-ons einen Werbeblocker (z.B. AdGuard) aktivieren.</p>
+      <p class="muted" style="margin:8px 2px 4px">Auf dieser Seite blockiert: ${shield.popups} Pop-ups · ${shield.redirects} Weiterleitungen · ${shield.ads} Werbeelemente${nativeApp() ? ` · ${window.AWCNative.blockedCount()} Werbe-Anfragen (App, auch im Player)` : ""}.</p>
+      ${nativeApp() ? "" : `<p class="muted" style="font-size:12px;margin:0 2px">Werbung <i>im Video-Player</i> (VOE usw.) kann ein Script nicht entfernen – das schafft nur die Android-App oder ein echter Werbeblocker.</p>`}
       <h2>Daten</h2>
       <div class="seg">
         <button class="btn sec" data-export>Export (JSON)</button>
@@ -1265,7 +1265,10 @@
     main.querySelector("[data-stop]").onclick = () => { st.stop = true; };
     main.querySelector("[data-recat]").onclick = () => runSyncTask((log) => loadCatalogue(log, true));
     main.querySelector("[data-export]").onclick = exportData;
-    main.querySelectorAll("[data-sh]").forEach((c) => (c.onchange = () => { db.settings[c.dataset.sh] = c.checked; save(); shield.reapply && shield.reapply(); }));
+    main.querySelectorAll("[data-sh]").forEach((c) => (c.onchange = () => {
+      db.settings[c.dataset.sh] = c.checked; save(); shield.reapply && shield.reapply();
+      if (c.dataset.sh === "shieldAds" && nativeApp()) window.AWCNative.setAdblock(c.checked); // Werbeblocker der App mitschalten
+    }));
     main.querySelector("[data-reset]").onclick = () => {
       if (!confirm("Wirklich alle gespeicherten Companion-Daten löschen? (Dein AniWorld-Account bleibt unverändert.)")) return;
       for (const k of Object.keys(db)) delete db[k];
@@ -1297,11 +1300,14 @@
     if (state.tab === "sync") renderSync();
   }
 
+  function nativeApp() { return !!(window.__awcApp && window.AWCNative); }
+
   function exportData() {
     const data = Object.values(db.series).map((s) => ({
       title: s.title, url: awLink(s.slug), watchlist: !!s.watchlist, subscribed: !!s.subscribed, watched: isSeen(s),
       seenEpisodes: s.seenEps ?? null, totalEpisodes: s.totalEps ?? null, lastWatched: s.lastWatched ? new Date(s.lastWatched).toISOString() : null,
     }));
+    if (nativeApp()) { window.AWCNative.shareText("AniWorld Companion Export", JSON.stringify(data, null, 2)); return; }
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);

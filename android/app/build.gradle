@@ -1,0 +1,60 @@
+plugins {
+    id 'com.android.application'
+}
+
+// Versionsnummer = Nummer des GitHub-Builds, damit die App Updates erkennt.
+def vc = (System.getenv("VERSION_CODE") ?: "1") as Integer
+def userscriptDir = layout.buildDirectory.dir("generated/userscript").get().asFile
+
+android {
+    namespace 'io.github.hexerw0lf.awcompanion'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'io.github.hexerw0lf.awcompanion'
+        minSdk 26
+        targetSdk 34
+        versionCode vc
+        versionName "1.${vc}"
+    }
+
+    signingConfigs {
+        // Fester Schlüssel im Repo, damit sich jede neue Version über die alte installieren lässt.
+        companion {
+            storeFile file('companion.keystore')
+            storePassword 'aniworld-companion'
+            keyAlias 'companion'
+            keyPassword 'aniworld-companion'
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.companion
+        }
+        debug {
+            signingConfig signingConfigs.companion
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    sourceSets {
+        main { assets.srcDirs += [userscriptDir] }
+    }
+}
+
+// Das Userscript aus dem Repo-Hauptordner kommt als Asset in die App.
+def copyUserscript = tasks.register('copyUserscript', Copy) {
+    from rootProject.file('../aniworld-companion.user.js')
+    into userscriptDir
+}
+preBuild.dependsOn copyUserscript
+
+dependencies {
+    implementation 'androidx.webkit:webkit:1.12.1'
+}
