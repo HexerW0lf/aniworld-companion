@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         AniWorld Companion
 // @namespace    aniworld-companion
-// @version      1.0.0
+// @version      1.1.0
 // @description  Watchlist, Verlauf, Themen-Suche und persönliche Vorschläge direkt auf AniWorld – optimiert fürs Handy.
 // @match        https://aniworld.to/*
 // @match        https://*.aniworld.to/*
@@ -11,7 +11,7 @@
 // @grant        GM_xmlhttpRequest
 // @connect      graphql.anilist.co
 // @inject-into  auto
-// @run-at       document-idle
+// @run-at       document-start
 // @noframes
 // @homepageURL https://github.com/HexerW0lf/aniworld-companion
 // @updateURL   https://raw.githubusercontent.com/HexerW0lf/aniworld-companion/main/aniworld-companion.user.js
@@ -52,7 +52,7 @@
     { series: {}, lastSync: 0, historyAvailable: null, catalogue: null, al: {}, tags: null, settings: {} },
     loadStore()
   );
-  db.settings = Object.assign({ onlyAvailable: true, hideWatchlist: true, maxSeeds: 60 }, db.settings);
+  db.settings = Object.assign({ onlyAvailable: true, hideWatchlist: true, maxSeeds: 60, shieldAds: true, shieldRedirects: true }, db.settings);
   let saveTimer = null;
   function save() {
     clearTimeout(saveTimer);
@@ -62,6 +62,146 @@
     }, 150);
   }
 
+
+  // ------------------------------------------------------------------
+  // Schutz: Pop-ups, Weiterleitungen auf fremde Seiten und Werbung blocken
+  // ------------------------------------------------------------------
+  // Grenzen: Der Video-Player (VOE, Vidoza …) läuft in einem fremden iframe. Dort darf kein
+  // Script von außen eingreifen – Werbung INNERHALB des Players blockt nur ein echter
+  // Werbeblocker (Samsung Internet: Add-ons -> AdGuard / Adblock Plus). Pop-ups, die aus
+  // dem Player kommen, fängt der Pop-up-Blocker des Browsers ab.
+  const shield = { popups: 0, redirects: 0, ads: 0, toast: null, allowOnce: null };
+  function installShield() {
+    const W = (typeof unsafeWindow !== "undefined" && unsafeWindow) || window;
+    const on = (k) => db.settings[k] !== false;
+    const SAFE_HOSTS = [/(^|\.)aniworld\.to$/];
+    const foreignUrl = (raw) => {
+      if (!raw) return null;
+      let u;
+      try { u = new URL(String(raw), location.href); } catch (e) { return null; }
+      if (/^(intent|market|itms-apps?|tg|whatsapp):$/.test(u.protocol)) return u; // App-Sprünge (Play Store usw.)
+      if (!/^https?:$/.test(u.protocol)) return null;
+      if (u.hostname === location.hostname || SAFE_HOSTS.some((re) => re.test(u.hostname))) return null;
+      return u;
+    };
+    const note = (kind, u, raw) => {
+      shield[kind]++;
+      console.info(`[AWC] blockiert (${kind}):`, String(raw || u));
+      if (shield.toast) shield.toast(kind, u, raw);
+    };
+    const fromOwnPanel = (e) => {
+      const h = document.getElementById("awc-host");
+      return !!(h && e.composedPath && e.composedPath().includes(h));
+    };
+
+    // 1) window.open auf fremde Seiten -> blockiert
+    try {
+      const origOpen = W.open;
+      const guarded = function (url) {
+        if (on("shieldRedirects")) {
+          const f = foreignUrl(url);
+          if (f) { note("popups", f, url); return null; }
+        }
+        return origOpen.apply(this, arguments);
+      };
+      W.open = typeof exportFunction === "function" && W !== window ? exportFunction(guarded, W) : guarded;
+    } catch (e) { console.warn("[AWC] window.open-Schutz nicht möglich", e); }
+
+    // 2) Klicks auf Links zu fremden Seiten (auch unsichtbare Klick-Fallen) -> abfangen
+    const onClick = (e) => {
+      if (!on("shieldRedirects") || fromOwnPanel(e)) return;
+      const a = e.target && e.target.closest && e.target.closest("a[href], area[href]");
+      if (!a) return;
+      const f = foreignUrl(a.getAttribute("href"));
+      if (!f) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      note("redirects", f, a.href);
+    };
+    window.addEventListener("click", onClick, true);
+    window.addEventListener("auxclick", onClick, true);
+
+    // 3) Automatische Weiterleitungen (location.href = "…") -> Navigation API (Samsung Internet/Chrome)
+    try {
+      const nav = W.navigation;
+      if (nav && nav.addEventListener) {
+        nav.addEventListener("navigate", (e) => {
+          if (!on("shieldRedirects")) return;
+          const url = e.destination && e.destination.url;
+          if (shield.allowOnce && url === shield.allowOnce) { shield.allowOnce = null; return; }
+          const f = foreignUrl(url);
+          if (f && e.cancelable) { e.preventDefault(); note("redirects", f, url); }
+        });
+      }
+    } catch (e) { console.warn("[AWC] Navigation-Schutz nicht möglich", e); }
+
+    // 4) Werbung ausblenden
+    const AD_CSS = `
+      ins.adsbygoogle, .adsbygoogle, [id^="google_ads"], [id^="div-gpt-ad"], [data-ad-slot], [data-ad-client],
+      iframe[src*="doubleclick."], iframe[src*="googlesyndication."], iframe[src*="adservice."], iframe[src*="/ads/"],
+      [class*="ad-banner" i], [id*="ad-banner" i], [class*="adbox" i], [class*="advert" i], [id*="advert" i],
+      [class*="sponsor" i]:not(body):not(html), a[href*="//ad."], a[href*="/aff_c?"], a[href*="clickadu"], a[href*="popads"],
+      a[href*="exoclick"], a[href*="adsterra"], a[href*="propellerads"], a[href*="onclkds"] { display: none !important; }`;
+    const PLAYER_SEL = '#player, .player, [class*="player" i], [id*="player" i], .inSiteWebStream, .hosterSiteVideo, #episode-links, video';
+    const isPlayerFrame = (f) => !!(f.closest(PLAYER_SEL) || f.hasAttribute("allowfullscreen") || /fullscreen/i.test(f.getAttribute("allow") || ""));
+    const vpArea = () => Math.max(1, window.innerWidth * window.innerHeight);
+    function sweep(rootEl) {
+      if (!on("shieldAds") || !rootEl || !rootEl.querySelectorAll) return;
+      // Fremde iframes außerhalb des Players (typische Banner)
+      for (const f of rootEl.querySelectorAll("iframe")) {
+        const src = f.getAttribute("src") || "";
+        if (!src || src.startsWith("about:") || !foreignUrl(src) || isPlayerFrame(f)) continue;
+        f.remove(); shield.ads++;
+      }
+      // Unsichtbare Ganzseiten-Overlays, die Klicks abfangen
+      const cand = rootEl === document ? document.body ? document.body.children : [] : [rootEl, ...rootEl.querySelectorAll("div, a, span")];
+      for (const el of cand) {
+        if (!(el instanceof HTMLElement) || el.id === "awc-host" || el.closest("#awc-host")) continue;
+        const cs = getComputedStyle(el);
+        if (cs.position !== "fixed" && cs.position !== "absolute") continue;
+        if ((parseInt(cs.zIndex, 10) || 0) < 100) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width * r.height < 0.6 * vpArea()) continue;
+        if (el.querySelector("input, textarea, select, video, form, button")) continue; // echte Dialoge / Player
+        const invisible = parseFloat(cs.opacity) < 0.1 || (el.innerText || "").trim() === "" && /rgba\(0, 0, 0, 0\)|transparent/.test(cs.backgroundColor) && !el.querySelector("img, svg, canvas");
+        const foreignLink = el.matches("a[href]") ? foreignUrl(el.getAttribute("href")) : el.querySelector("a[href]") && [...el.querySelectorAll("a[href]")].some((a) => foreignUrl(a.getAttribute("href")));
+        if (invisible || foreignLink && (el.innerText || "").trim().length < 40) { el.remove(); shield.ads++; }
+      }
+    }
+    const addCss = () => {
+      if (!on("shieldAds") || document.getElementById("awc-adcss")) return;
+      const st = document.createElement("style");
+      st.id = "awc-adcss";
+      st.textContent = AD_CSS;
+      (document.head || document.documentElement).appendChild(st);
+    };
+    let pending = false;
+    const mo = new MutationObserver(() => {
+      if (pending) return;
+      pending = true;
+      setTimeout(() => { pending = false; try { addCss(); sweep(document); } catch (e) { /* egal */ } }, 250);
+    });
+    const startObserving = () => { addCss(); mo.observe(document.documentElement, { childList: true, subtree: true }); };
+    if (document.documentElement) startObserving();
+    else {
+      // Ganz früh (document-start) gibt es noch kein <html> – kurz darauf warten.
+      const wait = new MutationObserver(() => { if (document.documentElement) { wait.disconnect(); startObserving(); } });
+      wait.observe(document, { childList: true });
+    }
+    const first = () => { try { sweep(document); } catch (e) { /* egal */ } };
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", first, { once: true }); else first();
+    shield.reapply = () => {
+      const st = document.getElementById("awc-adcss");
+      if (!on("shieldAds") && st) st.remove();
+      addCss();
+      first();
+    };
+  }
+  try { installShield(); } catch (e) { console.warn("[AWC] Schutz", e); }
+
+  // Der Rest (Oberfläche, Sync …) startet, sobald die Seite geladen ist.
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", main, { once: true }); else main();
+  function main() {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   // Same-origin Abruf mit den Cookies der Seite (also mit deinem Login).
@@ -812,6 +952,12 @@
   .intent { font-size: 12.5px; color:#9a9cb3; margin: 8px 2px; }
   .intent b { color:#c6b3ff; font-weight:600; }
   .spinner { display:inline-block; width:16px; height:16px; border:2px solid #555; border-top-color:#a993ff; border-radius:50%; animation: sp 0.8s linear infinite; vertical-align: -3px; margin-right: 6px; }
+  .toast { position: fixed; left: 12px; right: 12px; bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 2147483647; display: flex;
+    align-items: center; gap: 10px; background: #1d1f2c; color: #e9e9f1; border: 1px solid #3a3560; border-radius: 14px; padding: 10px 12px;
+    font: 13.5px/1.35 system-ui, sans-serif; box-shadow: 0 8px 24px rgba(0,0,0,.5); transform: translateY(150%); transition: transform .25s; }
+  .toast.show { transform: none; }
+  .toast span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .toast button { flex: none; background: #2a2d42; color: #fff; border: none; border-radius: 10px; padding: 7px 10px; font-size: 12.5px; }
   @keyframes sp { to { transform: rotate(360deg); } }
   .seg { display:grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 8px 0; }
   `;
@@ -1097,6 +1243,11 @@
       <p class="muted" style="margin:4px 2px 12px">Öffnet jede Serie deiner Listen und zählt die gesehenen Folgen (grüne Haken auf AniWorld).
         Dauert länger, liefert aber den genauesten Stand. Tipp: Seiten, die du normal öffnest, werden automatisch mitgelesen.</p>
       ${st.log.length ? `<div class="log" data-log>${esc(st.log.slice(-200).join("\n"))}</div>` : ""}
+      <h2>Schutz</h2>
+      <label class="switch"><span>Werbung &amp; Klick-Fallen entfernen</span><input type="checkbox" data-sh="shieldAds" ${db.settings.shieldAds !== false ? "checked" : ""}></label>
+      <label class="switch"><span>Pop-ups &amp; Weiterleitungen auf fremde Seiten blocken</span><input type="checkbox" data-sh="shieldRedirects" ${db.settings.shieldRedirects !== false ? "checked" : ""}></label>
+      <p class="muted" style="margin:8px 2px 4px">Auf dieser Seite blockiert: ${shield.popups} Pop-ups · ${shield.redirects} Weiterleitungen · ${shield.ads} Werbeelemente.</p>
+      <p class="muted" style="font-size:12px;margin:0 2px">Werbung <i>im Video-Player</i> (VOE usw.) kann kein Script entfernen – dafür im Samsung Internet unter Add-ons einen Werbeblocker (z.B. AdGuard) aktivieren.</p>
       <h2>Daten</h2>
       <div class="seg">
         <button class="btn sec" data-export>Export (JSON)</button>
@@ -1114,10 +1265,11 @@
     main.querySelector("[data-stop]").onclick = () => { st.stop = true; };
     main.querySelector("[data-recat]").onclick = () => runSyncTask((log) => loadCatalogue(log, true));
     main.querySelector("[data-export]").onclick = exportData;
+    main.querySelectorAll("[data-sh]").forEach((c) => (c.onchange = () => { db.settings[c.dataset.sh] = c.checked; save(); shield.reapply && shield.reapply(); }));
     main.querySelector("[data-reset]").onclick = () => {
       if (!confirm("Wirklich alle gespeicherten Companion-Daten löschen? (Dein AniWorld-Account bleibt unverändert.)")) return;
       for (const k of Object.keys(db)) delete db[k];
-      Object.assign(db, { series: {}, lastSync: 0, historyAvailable: null, catalogue: null, al: {}, tags: null, settings: { onlyAvailable: true, hideWatchlist: true, maxSeeds: 60 } });
+      Object.assign(db, { series: {}, lastSync: 0, historyAvailable: null, catalogue: null, al: {}, tags: null, settings: { onlyAvailable: true, hideWatchlist: true, maxSeeds: 60, shieldAds: true, shieldRedirects: true } });
       catIndex = null; state.recs.list = null; state.search.res = null; st.log = [];
       save(); render();
     };
@@ -1157,9 +1309,29 @@
     root.appendChild(a); a.click(); a.remove();
   }
 
+  // Kleine Meldung unten, wenn etwas geblockt wurde – mit "Trotzdem öffnen".
+  let toastEl = null, toastTimer = null;
+  function showShieldToast(kind, u, raw) {
+    if (!toastEl) { toastEl = document.createElement("div"); toastEl.className = "toast"; root.appendChild(toastEl); }
+    const label = kind === "popups" ? "Pop-up blockiert" : "Weiterleitung blockiert";
+    const hostName = /^https?:$/.test(u.protocol) ? u.hostname : u.protocol.replace(":", "") + "-Link";
+    toastEl.innerHTML = `<span>🛡 ${label}: <b>${esc(hostName)}</b></span><button data-allow>Trotzdem öffnen</button>`;
+    toastEl.classList.add("show");
+    toastEl.querySelector("[data-allow]").onclick = () => {
+      toastEl.classList.remove("show");
+      if (!/^https?:$/.test(u.protocol)) return;
+      shield.allowOnce = u.href;
+      location.href = u.href;
+    };
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove("show"), 4500);
+  }
+
   // ------------------------------------------------------------------
   try { passiveRecord(); } catch (e) { console.warn("[AWC] passiveRecord", e); }
   if (location.hash === "#companion") openPanel();
   window.addEventListener("hashchange", () => { if (location.hash === "#companion") openPanel(); });
   document.addEventListener("awc-open", () => openPanel());
+  shield.toast = showShieldToast;
+  }
 })();

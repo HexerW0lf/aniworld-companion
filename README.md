@@ -49,6 +49,26 @@ Tipps:
 - Seiten, die du normal auf AniWorld öffnest, werden automatisch mitgelesen.
 - Die Vorschläge brauchen beim ersten Mal 1–2 Minuten, weil AniList die Anfragen pro Minute begrenzt. Danach liegen die Daten im Cache.
 
+## 🛡 Schutz vor Werbung & Weiterleitungen
+
+Der Schutz ist eingebaut und standardmäßig an. Ein- und ausschalten kannst du ihn im Tab **Sync** unter **Schutz**.
+
+- **Pop-ups auf fremde Seiten** werden blockiert.
+- **Weiterleitungen**, egal ob per Klick oder automatisch, werden blockiert. Das gilt auch für Sprünge in den Play Store oder in andere Apps (`intent:`-Links).
+  Unten erscheint dann kurz eine Meldung mit **„Trotzdem öffnen“**, falls du doch weiter willst.
+- **Werbebanner** und **unsichtbare Klick-Fallen** über der Seite werden entfernt. Der Video-Player bleibt unangetastet.
+
+**Grenzen:**
+- Die Werbung *im Video-Player* (VOE, Vidoza usw.) läuft auf einer fremden Seite in einem eingebetteten Rahmen. Darauf hat kein Script Zugriff.
+- In Samsung Internet wirkt der Schutz erst, nachdem du das Lesezeichen angetippt hast. Tippe es deshalb immer **zuerst** an.
+
+Für Samsung Internet empfehle ich zusätzlich die eingebauten Schutzfunktionen (die genauen Menünamen können je nach Version leicht abweichen):
+1. Menü **≡** → **Werbeblocker** (bzw. **Add-ons**) → z. B. **AdGuard** oder **Adblock Plus** installieren und aktivieren. Die blocken auch Werbung im Player.
+2. Menü **≡** → **Einstellungen** → **Datenschutz und Sicherheit** → **Pop-ups blockieren** einschalten.
+3. Dort auch **Unerwünschte Webseiten blockieren** einschalten. Das stoppt automatische Weiterleitungen.
+
+In Firefox ist die Erweiterung **uBlock Origin** die beste Ergänzung.
+
 ## Datenschutz
 
 - Alle Daten bleiben lokal in deinem Browser. „Alle Daten löschen“ im Sync-Tab entfernt sie.
